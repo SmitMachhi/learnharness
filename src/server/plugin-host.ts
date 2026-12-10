@@ -10,7 +10,7 @@ import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginDataFormats, PluginFrontendContext, PluginHostHold, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginLifecycleContext, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
@@ -50,6 +50,16 @@ export interface PluginHostDependencies {
 	onChange?: (communityEnabled: boolean) => void;
 	onNotification?: (notification: PluginNotification) => void;
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
+	/** Optional generic host lifecycle hooks (write hold, idle, data refresh, schema formats). */
+	hostLifecycle?: {
+		learningDirectory: string;
+		dataFormats: PluginDataFormats;
+		acquireHold(pluginId: string, reason: string, signal?: AbortSignal): PluginHostHold | null;
+		/** True while any plugin holds writes (a sync in progress). Quit waits for it to end. */
+		holdActive?(): boolean;
+		onIdle(listener: () => void): () => void;
+		notifyDataChanged?(changedPaths?: readonly string[]): void;
+	};
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
 }
@@ -102,6 +112,9 @@ interface Package {
 interface CatalogInstall { repository: string; revision: string; tree: string }
 interface State { version: 1; enabled: Record<string, boolean>; communityEnabled: boolean; catalog: Record<string, CatalogInstall> }
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+/** Total time all beforeQuit hooks get, including waiting for a sync already running. */
+export const BEFORE_QUIT_BUDGET_MS = 15_000;
+const HOLD_WAIT_POLL_MS = 100;
 const exists = (p: string) => { try { fs.lstatSync(p); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
@@ -218,6 +231,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	let communityModeError: string | undefined;
 	let communityGeneration = new AbortController();
 	let communityOffEpoch = 0;
+	const disposeController = new AbortController();
+	let beforeQuitInFlight: Promise<void> | null = null;
 	let serial: Promise<unknown> = Promise.resolve();
 	let disposing: Promise<void> | undefined;
 	const assertOpen = () => { if (disposed) throw new PluginHostError(503, "Plugin host is disposed"); };
@@ -227,6 +242,86 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	};
 	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, `Unknown plugin: ${id}`); return pkg; };
 	const live = (pkg: Package, activation: Activation) => !disposed && (pkg.info.origin === "core" || communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
+
+	function loadBackend(pkg: Package): PluginBackendModule {
+		if (pkg.backend) return pkg.backend;
+		const manifest = pkg.info.manifest;
+		if (!manifest?.backend) throw new Error("Plugin package has no backend entry");
+		const entry = regularFile(pkg.directory, manifest.backend);
+		// This absolute runtime path is deliberately NOT an import/require in
+		// Next's module graph. Ship scripts/plugin-loader.cjs alongside app.
+		const sidecar = path.join(process.cwd(), "scripts", "plugin-loader.cjs");
+		const nativeRequire = createRequire(sidecar);
+		const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
+		const loaded = loader.load(entry);
+		if (!loaded || typeof loaded.activate !== "function") throw new Error("Plugin backend must export activate(context)");
+		pkg.backend = loaded;
+		return loaded;
+	}
+
+	async function runBoundedHook(
+		pkg: Package,
+		hookName: "beforeQuit",
+		deadline: number,
+	): Promise<void> {
+		const lifecycle = deps.hostLifecycle;
+		const manifest = pkg.info.manifest;
+		if (disposed || !lifecycle || !manifest?.backend || pkg.blocked) return;
+		let mod: PluginBackendModule;
+		try { mod = loadBackend(pkg); }
+		catch { return; }
+		const hook = mod[hookName];
+		if (typeof hook !== "function") return;
+		const dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+		const controller = new AbortController();
+		const parentSignal = AbortSignal.any([controller.signal, disposeController.signal]);
+		const reason = `${manifest.name} is finishing up`;
+		let hold = lifecycle.acquireHold(manifest.id, reason, parentSignal);
+		// A sync already holding writes is about to finish: wait for it within the
+		// budget, so quit neither kills it nor skips the final hook.
+		while (!hold && lifecycle.holdActive?.() && Date.now() < deadline && !disposed) {
+			await new Promise((resolve) => setTimeout(resolve, HOLD_WAIT_POLL_MS));
+			hold = lifecycle.acquireHold(manifest.id, reason, parentSignal);
+		}
+		// Never run storage lifecycle hooks while native work or another hold owns LH_DATA_DIR.
+		if (!hold) return;
+		const timeoutMs = Math.max(0, deadline - Date.now());
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let timedOut = false;
+		const timeoutPromise = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				const err = new Error(`${hookName} timed out after the quit budget`);
+				timedOut = true;
+				// Aborting the hold's parent arms its cancel grace: writers stay out
+				// while the hook unwinds, and a hung hook cannot keep them out forever.
+				controller.abort(err);
+				reject(err);
+			}, timeoutMs);
+			if (typeof timer === "object" && "unref" in timer) timer.unref();
+		});
+		const signal = AbortSignal.any([parentSignal, hold.signal]);
+		const lifecycleCtx: PluginLifecycleContext = {
+			manifest,
+			directory: pkg.directory,
+			dataDirectory,
+			learningDirectory: lifecycle.learningDirectory,
+			signal,
+			dataFormats: lifecycle.dataFormats,
+		};
+		const running = Promise.resolve().then(() => hook(lifecycleCtx));
+		const acquired = hold;
+		try {
+			await Promise.race([running, timeoutPromise]);
+		} catch (error) {
+			console.error(`[plugins] ${manifest.id}.${hookName} failed:`, errorText(error));
+		} finally {
+			if (timer !== null) clearTimeout(timer);
+			// After a timeout the hook may still be writing: release when it stops
+			// (the cancel grace releases a hook that never does).
+			if (timedOut) void running.then(() => acquired.release(), () => acquired.release());
+			else acquired.release();
+		}
+	}
 
 	function invalidateActivation(pkg: Package, activation: Activation) {
 		pkg.activation = undefined; // Invalidate callbacks BEFORE abort listeners and cleanup run.
@@ -400,18 +495,34 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							try { deps.onNotification?.({ pluginId: manifest.id, topic, data }); } catch { /* Isolate observers. */ }
 						},
 					},
+					...(deps.hostLifecycle ? {
+						host: {
+							acquireHold(reason: string) {
+								requireLive();
+								return deps.hostLifecycle!.acquireHold(manifest.id, reason, activation.controller.signal);
+							},
+							onIdle(listener: () => void) {
+								requireLive();
+								if (typeof listener !== "function") throw new Error("Invalid plugin idle listener");
+								let subscribed = true;
+								const offBus = deps.hostLifecycle!.onIdle(() => {
+									if (!subscribed || !live(pkg, activation)) return;
+									try { listener(); } catch { /* Isolate plugin idle listeners. */ }
+								});
+								const off = () => { if (subscribed) { subscribed = false; offBus(); } };
+								cleanup(off);
+								return off;
+							},
+							notifyDataChanged(changedPaths?: readonly string[]) {
+								if (!live(pkg, activation)) return;
+								try { deps.hostLifecycle!.notifyDataChanged?.(changedPaths); } catch { /* Isolate bus errors. */ }
+							},
+							dataFormats: deps.hostLifecycle.dataFormats,
+						},
+					} : {}),
 				};
-				if (!pkg.backend) {
-					const entry = regularFile(pkg.directory, manifest.backend);
-					// This absolute runtime path is deliberately NOT an import/require in
-					// Next's module graph. Ship scripts/plugin-loader.cjs alongside app.
-					const sidecar = path.join(process.cwd(), "scripts", "plugin-loader.cjs");
-					const nativeRequire = createRequire(sidecar);
-					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
-					pkg.backend = loader.load(entry);
-					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
-				}
-				const pending = Promise.resolve(pkg.backend.activate(ctx));
+				const backend = loadBackend(pkg);
+				const pending = Promise.resolve(backend.activate(ctx));
 				if (gate) {
 					activation.pending = pending;
 					const interrupted = Symbol();
@@ -711,8 +822,27 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return result;
 	}
 
+	/** Run every enabled plugin's beforeQuit within one total budget. The desktop
+	 *  shell waits BEFORE_QUIT_BUDGET_MS + 5 s, so the server always finishes or
+	 *  aborts its hooks before the shell kills it. */
+	async function runBeforeQuit(budgetMs = BEFORE_QUIT_BUDGET_MS): Promise<void> {
+		if (disposed || !deps.hostLifecycle) return;
+		if (beforeQuitInFlight) return beforeQuitInFlight;
+		const deadline = Date.now() + budgetMs;
+		beforeQuitInFlight = (async () => {
+			for (const id of [...packages.keys()].sort()) {
+				if (disposed || Date.now() >= deadline) break;
+				const pkg = packages.get(id)!;
+				if (!pkg.info.enabled || !pkg.activation?.ready || pkg.blocked) continue;
+				await runBoundedHook(pkg, "beforeQuit", deadline);
+			}
+		})().finally(() => { beforeQuitInFlight = null; });
+		return beforeQuitInFlight;
+	}
+
 	return {
 		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(() => initializeInternal(options?.backgroundCommunity)),
+		runBeforeQuit,
 		agentContributions,
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
@@ -908,6 +1038,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		dispose(): Promise<void> {
 			if (disposing) return disposing;
 			disposed = true; // Immediately fence callers, including queued work.
+			disposeController.abort(new Error("Plugin host disposed"));
 			for (const pkg of packages.values()) pkg.activation?.controller.abort();
 			const stopped = [...packages.values()].filter(pkg => pkg.info.origin === "community").map(pkg => stopCommunity(pkg));
 			disposing = enqueue(async () => {

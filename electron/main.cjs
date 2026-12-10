@@ -212,6 +212,41 @@ function log(line) {
 	}
 }
 
+let quittingReady = false;
+let quitHookInFlight = false;
+// The server gives all plugin beforeQuit hooks 15 s in total (BEFORE_QUIT_BUDGET_MS in
+// src/server/plugin-host.ts), including waiting for a sync already running. Wait longer
+// here so the server always finishes or cancels its hooks before this kills it.
+const BEFORE_QUIT_WAIT_MS = 20_000;
+
+function runBeforeQuitHook(timeoutMs = BEFORE_QUIT_WAIT_MS) {
+	const child = serverProcess;
+	if (!child || !child.connected) return Promise.resolve();
+	return new Promise((resolve) => {
+		const id = randomBytes(8).toString("hex");
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.off("message", onMessage);
+			child.off("exit", finish);
+			resolve();
+		};
+		const onMessage = (msg) => {
+			if (msg && msg.type === "lh:before-quit-done" && msg.id === id) finish();
+		};
+		const timer = setTimeout(() => {
+			log(`before-quit hook timed out after ${timeoutMs}ms`);
+			finish();
+		}, timeoutMs);
+		child.on("message", onMessage);
+		child.once("exit", finish);
+		try { child.send({ type: "lh:before-quit", id }); }
+		catch { finish(); }
+	});
+}
+
 function startServer(port) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(
@@ -241,20 +276,25 @@ function startServer(port) {
 			},
 		);
 		serverProcess = child;
-		chatgptChild = attachChatGPTChild(child, chatgpt);
-		subscriptionChild = attachSubscriptionChild(child, subscriptions);
+		const myChatgpt = attachChatGPTChild(child, chatgpt);
+		const mySubscription = attachSubscriptionChild(child, subscriptions);
+		chatgptChild = myChatgpt;
+		subscriptionChild = mySubscription;
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
 		child.stdout.on("data", fwd);
 		child.stderr.on("data", fwd);
 		child.on("exit", (code, signal) => {
 			log(`server exited (code=${code} signal=${signal})`);
-			serverProcess = null;
-			chatgptChild?.dispose();
-			chatgptChild = null;
-			subscriptionChild?.dispose();
-			subscriptionChild = null;
-			chatgpt?.close();
-			subscriptions?.close();
+			const isCurrent = serverProcess === child;
+			if (isCurrent) serverProcess = null;
+			myChatgpt?.dispose();
+			if (chatgptChild === myChatgpt) chatgptChild = null;
+			mySubscription?.dispose();
+			if (subscriptionChild === mySubscription) subscriptionChild = null;
+			if (isCurrent) {
+				chatgpt?.close();
+				subscriptions?.close();
+			}
 		});
 		resolve(child);
 	});
@@ -527,8 +567,19 @@ function checkForUpdates({ manual = false } = {}) {
 		});
 }
 
-function installUpdateNow() {
-	// Kill the server BEFORE the quit-and-install (see block comment).
+async function installUpdateNow() {
+	// Guard against double-clicks or concurrent before-quit hooks.
+	if (quitHookInFlight) return;
+	if (!quittingReady && serverProcess?.connected) {
+		quitHookInFlight = true;
+		try { await runBeforeQuitHook(BEFORE_QUIT_WAIT_MS); } catch { /* best effort */ }
+		finally {
+			quittingReady = true;
+			quitHookInFlight = false;
+		}
+	} else {
+		quittingReady = true;
+	}
 	try {
 		killServer();
 	} catch {
@@ -689,8 +740,28 @@ async function main() {
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	// The child must not outlive us — cover every quit path. On the first quit
+	// while connected to the desktop server, give plugins a bounded beforeQuit
+	// chance; a second quit exits immediately.
+	app.on("before-quit", (event) => {
+		if (!quittingReady && serverProcess?.connected) {
+			if (quitHookInFlight) {
+				quittingReady = true;
+				killServer();
+				return;
+			}
+			event.preventDefault();
+			quitHookInFlight = true;
+			void runBeforeQuitHook(BEFORE_QUIT_WAIT_MS).finally(() => {
+				quittingReady = true;
+				quitHookInFlight = false;
+				killServer();
+				app.quit();
+			});
+			return;
+		}
+		killServer();
+	});
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 

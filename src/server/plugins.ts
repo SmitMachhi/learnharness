@@ -2,9 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE } from "../../config.ts";
 import packageJson from "../../package.json";
+import { CURRENT_CHAT_VERSION } from "../core/contracts/chat.ts";
+import { CURRENT_GRAPH_FORMAT_VERSION } from "../core/contracts/graph.ts";
+import { CURRENT_SETTINGS_VERSION } from "../core/settings.ts";
 import { emit, subscribe } from "../core/events.ts";
+import { acquireHostHold, getActiveHostHold, onHostIdle, withSuppressedHostIdle } from "./host-hold.ts";
 import { createPluginAgentService } from "../agent/plugin-agents.ts";
 import { createPluginWorkerService } from "../agent/plugin-workers.ts";
+import { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 import { registerJobAbort, unregisterJobAbort } from "../agent/subagents/aborts.ts";
 import { createPluginAgentRecordStore } from "../store/plugin-agent-records.ts";
 import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRecords } from "../store/plugin-task-records.ts";
@@ -32,9 +37,98 @@ const core = {
 	ids: corePluginIds,
 };
 const coreData = { directory: core.dataDirectory, ids: core.ids };
+const DATA_FORMATS = Object.freeze({
+	chat: CURRENT_CHAT_VERSION,
+	graph: CURRENT_GRAPH_FORMAT_VERSION,
+	settings: CURRENT_SETTINGS_VERSION,
+});
 type Host = ReturnType<typeof createPluginHost>;
 interface Runtime { host: Host; ready: Promise<void> }
-interface PluginGlobal { __lhPlugins?: Runtime }
+interface PluginGlobal { __lhPlugins?: Runtime; __lhDesktopLifecycleWired?: boolean }
+
+/** Tell open views and plugins which learning-data files changed on disk outside
+ *  the app's own stores (a storage sync pull), so in-memory copies reload. */
+export function notifyLearningDataChanged(changedPaths?: readonly string[]): void {
+	withSuppressedHostIdle(() => {
+		if (!changedPaths) {
+			emit("chats-changed", {});
+			emit("sources-changed", {});
+			emit("activity-changed", {});
+			emit("jobs-changed", {});
+			emit("plugin-data-changed", {});
+			emit("settings-changed", {});
+			emit("prompts-changed", {});
+			emit("themes-changed", {});
+			refreshWorkerRequestAdmission();
+			return;
+		}
+		let chatsChanged = false;
+		let graphChanged = false;
+		let jobsChanged = false;
+		let settingsChanged = false;
+		let promptsChanged = false;
+		let themesChanged = false;
+		const chatIds = new Set<string>();
+		const pluginIds = new Set<string>();
+		for (const raw of changedPaths) {
+			const rel = raw.replace(/\\/g, "/");
+			if (rel.startsWith("chats/") && rel.endsWith(".json")) {
+				chatsChanged = true;
+				const id = rel.slice("chats/".length, -".json".length);
+				if (id && !id.includes("/")) chatIds.add(id);
+			} else if (rel === "settings.json") {
+				settingsChanged = true;
+			} else if (rel.startsWith("prompts/")) {
+				promptsChanged = true;
+			} else if (rel.startsWith("themes/")) {
+				themesChanged = true;
+			} else if (rel.startsWith("graph/")) {
+				graphChanged = true;
+				if (rel === "graph/render-settings.json") settingsChanged = true;
+			} else if (rel.startsWith("jobs/")) {
+				jobsChanged = true;
+			} else if (rel.startsWith("core-plugin-data/")) {
+				const seg = rel.split("/")[1];
+				if (seg) pluginIds.add(seg);
+			}
+		}
+		if (chatsChanged) {
+			emit("chats-changed", {});
+			for (const chatId of chatIds) emit("record-changed", { chatId });
+		}
+		if (graphChanged) {
+			emit("activity-changed", {});
+			emit("sources-changed", {});
+		}
+		if (jobsChanged) {
+			emit("jobs-changed", {});
+		}
+		if (pluginIds.size > 0) {
+			emit("plugin-data-changed", { pluginIds: [...pluginIds] });
+		}
+		if (settingsChanged) {
+			emit("settings-changed", {});
+			// The request concurrency limit is read from settings once; a pulled value must apply now.
+			refreshWorkerRequestAdmission();
+		}
+		if (promptsChanged) emit("prompts-changed", {});
+		if (themesChanged) emit("themes-changed", {});
+	});
+}
+
+function wireDesktopQuitIpc(host: Host): void {
+	const g = globalThis as typeof globalThis & PluginGlobal;
+	if (g.__lhDesktopLifecycleWired || typeof process.send !== "function") return;
+	g.__lhDesktopLifecycleWired = true;
+	process.on("message", (msg: unknown) => {
+		if (!msg || typeof msg !== "object") return;
+		const record = msg as { type?: unknown; id?: unknown };
+		if (record.type !== "lh:before-quit" || typeof record.id !== "string") return;
+		void host.runBeforeQuit().finally(() => {
+			try { process.send?.({ type: "lh:before-quit-done", id: record.id }); } catch { /* parent closed */ }
+		});
+	});
+}
 
 /** Single composition for every Next entry. Importing this module does not load
  * plugin code or touch plugin storage; instrumentation (or a route) initializes it. */
@@ -83,9 +177,18 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
+		hostLifecycle: {
+			learningDirectory: PATHS.data,
+			dataFormats: DATA_FORMATS,
+			acquireHold: acquireHostHold,
+			holdActive: () => getActiveHostHold().active,
+			onIdle: onHostIdle,
+			notifyDataChanged: notifyLearningDataChanged,
+		},
 		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 	});
+	wireDesktopQuitIpc(host);
 	// Defer recovery/activation until the process-wide holder is published.
 	const ready = Promise.resolve().then(async () => {
 		setPluginJobRecovery(job => recoverPluginBackgroundJob(job, {
