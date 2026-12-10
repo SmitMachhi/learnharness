@@ -50,6 +50,8 @@ export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./cust
 export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
+export { acquireHostHold, cancelActiveHostHold, getActiveHostHold, onHostIdle, holdRequestRefusal, createHostHold, type ActiveHoldSnapshot } from "./host-hold.ts";
+export { beginHostWork, hostWorkRefusal } from "./host-work.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";
 export * from "./compaction.ts";

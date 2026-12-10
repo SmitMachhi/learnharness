@@ -50,6 +50,7 @@ import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { hostHoldActive } from "./host-work.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
  *  not model-facing doctrine (buildCompactionPrompt carries the shape). */
@@ -138,6 +139,11 @@ function state(): CompactionState {
  *  server-side twin — tests and the SSE emitter read it.) */
 export function compactionInFlight(chatId: string): boolean {
 	return state().inFlight.has(chatId);
+}
+
+/** True when any chat has an active compaction in flight. */
+export function hasRunningCompactions(): boolean {
+	return state().inFlight.size > 0;
 }
 
 /** Await any in-flight compaction for the chat — the structural gate
@@ -329,6 +335,10 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 		await admitted;
 		return;
 	}
+	// A storage sync holding writes may replace this chat; a summary built now
+	// would splice its marker into a different transcript. The turn that asked
+	// is refused during the hold anyway (beginTurn), so skip, never wait.
+	if (hostHoldActive()) return;
 	const run = compact(deps, chatId);
 	state().inFlight.set(chatId, run);
 	try {

@@ -41,6 +41,19 @@ export interface ServerEvents {
 	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** Exclusive host write-hold state changed (acquired, released or cancelled). */
+	"hold-changed": { active: boolean; reason?: string };
+	/** Plugin-owned data files changed on disk (e.g. after a storage sync pull);
+	 *  plugins with in-memory caches should reload from disk. */
+	"plugin-data-changed": { pluginIds?: string[] };
+	/** settings.json or graph/render-settings.json changed on disk (a save or a
+	 *  storage sync pull). Open views that edit whole objects refetch first,
+	 *  so a later save cannot write an older copy back. */
+	"settings-changed": Record<string, never>;
+	/** A prompt override was saved, reset or pulled. Prompt editors refetch. */
+	"prompts-changed": Record<string, never>;
+	/** A custom theme was added, removed or pulled. Theme lists refetch. */
+	"themes-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -61,6 +74,11 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"hold-changed",
+	"plugin-data-changed",
+	"settings-changed",
+	"prompts-changed",
+	"themes-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

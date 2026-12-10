@@ -57,6 +57,8 @@ const MAX_TURN_MS = 30 * 60_000;
  * the existing TTL behavior and need not pass an owner.
  */
 export function beginTurn(chatId: string, preparationOwner?: object): boolean {
+	const holdGlobal = globalThis as typeof globalThis & { __lhHostHold?: { snapshot(): { active: boolean } } };
+	if (holdGlobal.__lhHostHold?.snapshot().active) return false;
 	if (isTurnRunning(chatId)) return false;
 	clearTurnFailure(chatId);
 	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
@@ -109,4 +111,12 @@ export function isTurnRunning(chatId: string): boolean {
 		return false;
 	}
 	return true;
+}
+
+/** True when any chat has an active (non-expired) turn in flight. */
+export function hasRunningTurns(): boolean {
+	for (const chatId of [...inFlight.keys()]) {
+		if (isTurnRunning(chatId)) return true;
+	}
+	return false;
 }

@@ -502,6 +502,8 @@ function chatIdOf(steer: SteerMessage): string {
  */
 async function pump(chatId: string): Promise<void> {
 	if (!chatId) return;
+	const holdGlobal = globalThis as typeof globalThis & { __lhHostHold?: { snapshot(): { active: boolean } } };
+	if (holdGlobal.__lhHostHold?.snapshot().active) return;
 	const s = state();
 	if (s.pumping.has(chatId)) return;
 	s.pumping.add(chatId);
@@ -776,7 +778,13 @@ const SWEEP_THROTTLE_MS = 30_000;
  */
 /** Re-run a job's sub-agent loop — exposed for the sweep's tests (the
  *  /api/jobs poll is its only production caller, disabled under NODE_ENV=test). */
+export function hasActivePumps(): boolean {
+	return state().pumping.size > 0;
+}
+
 export function recoverStaleJobs(): void {
+	const holdGlobal = globalThis as typeof globalThis & { __lhHostHold?: { snapshot(): { active: boolean } } };
+	if (holdGlobal.__lhHostHold?.snapshot().active) return;
 	const s = state();
 	const now = Date.now();
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;

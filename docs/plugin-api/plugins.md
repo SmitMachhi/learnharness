@@ -13,15 +13,19 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginDataFormats](#plugindataformats)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
+- [PluginHostControl](#pluginhostcontrol)
+- [PluginHostHold](#pluginhosthold)
 - [PluginInference](#plugininference)
 - [PluginInferenceOptions](#plugininferenceoptions)
 - [PluginInferenceRequest](#plugininferencerequest)
 - [PluginInfo](#plugininfo)
 - [PluginInstructions](#plugininstructions)
 - [PluginLearningData](#pluginlearningdata)
+- [PluginLifecycleContext](#pluginlifecyclecontext)
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
@@ -269,10 +273,11 @@ export interface PluginBackendContext {
         on(listener: (event: ServerEvent) => void): () => void;
         emit(topic: string, data?: unknown): void;
     };
+    readonly host?: PluginHostControl;
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginHostControl](plugins.md#pluginhostcontrol), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -294,6 +299,7 @@ export interface PluginBackendContext {
 - [events](#pluginbackendcontext-events)
 - [events.on](#pluginbackendcontext-eventson)
 - [events.emit](#pluginbackendcontext-eventsemit)
+- [host](#pluginbackendcontext-host)
 
 ### PluginBackendContext manifest
 
@@ -515,21 +521,46 @@ emit(topic: string, data?: unknown): void;
 
 **Returns:** `void`.
 
+### PluginBackendContext host
+
+Generic host lifecycle coordination (write hold, idle trigger, restart,
+schema format versions). Absent only on older hosts predating these hooks.
+
+```ts
+readonly host?: PluginHostControl;
+```
+
 ## PluginBackendModule
 
 Public SDK type, exported as `PluginBackendModule`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
 export interface PluginBackendModule {
+    beforeQuit?(context: PluginLifecycleContext): void | Promise<void>;
     activate(context: PluginBackendContext): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 ```
 
-**Related types:** [PluginBackendContext](plugins.md#pluginbackendcontext), [PluginCleanup](plugins.md#plugincleanup).
+**Related types:** [PluginBackendContext](plugins.md#pluginbackendcontext), [PluginCleanup](plugins.md#plugincleanup), [PluginLifecycleContext](plugins.md#pluginlifecyclecontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [beforeQuit](#pluginbackendmodule-beforequit)
 - [activate](#pluginbackendmodule-activate)
+
+### PluginBackendModule beforeQuit
+
+Optional pre-quit hook run before desktop exit (bounded timeout).
+
+```ts
+beforeQuit?(context: PluginLifecycleContext): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginLifecycleContext` |
+
+**Returns:** `void \| Promise<void>`.
 
 ### PluginBackendModule activate
 
@@ -651,6 +682,44 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 | `block` | `PluginCodeBlockProps` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginDataFormats
+
+Public SDK type, exported as `PluginDataFormats`. Import with `import type`; the SDK has no runtime exports.
+
+Current host schema format counters so storage plugins refuse newer formats honestly.
+
+```ts
+export interface PluginDataFormats {
+    readonly chat: number;
+    readonly graph: number;
+    readonly settings: number;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [chat](#plugindataformats-chat)
+- [graph](#plugindataformats-graph)
+- [settings](#plugindataformats-settings)
+
+### PluginDataFormats chat
+
+```ts
+readonly chat: number;
+```
+
+### PluginDataFormats graph
+
+```ts
+readonly graph: number;
+```
+
+### PluginDataFormats settings
+
+```ts
+readonly settings: number;
+```
 
 ## PluginFrontendContext
 
@@ -1248,6 +1317,116 @@ Raw versioned metadata rather than a second plugin-specific schema.
 "format.json": unknown;
 ```
 
+## PluginHostControl
+
+Public SDK type, exported as `PluginHostControl`. Import with `import type`; the SDK has no runtime exports.
+
+Generic host lifecycle controls shared by any storage/sync plugin.
+
+```ts
+export interface PluginHostControl {
+    acquireHold(reason: string): PluginHostHold | null;
+    onIdle(listener: () => void): () => void;
+    notifyDataChanged(changedPaths?: readonly string[]): void;
+    readonly dataFormats: PluginDataFormats;
+}
+```
+
+**Related types:** [PluginDataFormats](plugins.md#plugindataformats), [PluginHostHold](plugins.md#pluginhosthold).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [acquireHold](#pluginhostcontrol-acquirehold)
+- [onIdle](#pluginhostcontrol-onidle)
+- [notifyDataChanged](#pluginhostcontrol-notifydatachanged)
+- [dataFormats](#pluginhostcontrol-dataformats)
+
+### PluginHostControl acquireHold
+
+Acquire an exclusive hold blocking mutating HTTP writes (503) while idle.
+Returns null when a turn, extraction, compaction, job or another hold is active.
+
+```ts
+acquireHold(reason: string): PluginHostHold | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `reason` | `string` |
+
+**Returns:** `PluginHostHold \| null`.
+
+### PluginHostControl onIdle
+
+Subscribe to settled busy→idle transitions (debounced, never fired by hold release).
+
+```ts
+onIdle(listener: () => void): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `listener` | `() => void` |
+
+**Returns:** `() => void`.
+
+### PluginHostControl notifyDataChanged
+
+Broadcast native SSE data-refresh events (and plugin-data-changed for plugin caches)
+after updating files on disk under a hold so open views and plugins refresh live.
+
+```ts
+notifyDataChanged(changedPaths?: readonly string[]): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `changedPaths?` | `readonly string[]` |
+
+**Returns:** `void`.
+
+### PluginHostControl dataFormats
+
+```ts
+readonly dataFormats: PluginDataFormats;
+```
+
+## PluginHostHold
+
+Public SDK type, exported as `PluginHostHold`. Import with `import type`; the SDK has no runtime exports.
+
+Exclusive cooperative write hold granted only while no native work is running.
+
+```ts
+export interface PluginHostHold {
+    readonly signal: AbortSignal;
+    release(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [signal](#pluginhosthold-signal)
+- [release](#pluginhosthold-release)
+
+### PluginHostHold signal
+
+Aborted if the user cancels the hold banner or the plugin deactivates.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginHostHold release
+
+Idempotent release; safe to call in a finally block.
+
+```ts
+release(): void;
+```
+
+**Returns:** `void`.
+
 ## PluginInference
 
 Public SDK type, exported as `PluginInference`. Import with `import type`; the SDK has no runtime exports.
@@ -1591,6 +1770,70 @@ readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData
 | `name` | `K` |
 
 **Returns:** `PluginGraphFileData[K]`.
+
+## PluginLifecycleContext
+
+Public SDK type, exported as `PluginLifecycleContext`. Import with `import type`; the SDK has no runtime exports.
+
+Context passed to optional pre-quit (beforeQuit) hooks.
+
+```ts
+export interface PluginLifecycleContext {
+    readonly manifest: PluginManifest;
+    readonly directory: string;
+    readonly dataDirectory: string;
+    readonly learningDirectory: string;
+    readonly signal: AbortSignal;
+    readonly dataFormats: PluginDataFormats;
+}
+```
+
+**Related types:** [PluginDataFormats](plugins.md#plugindataformats), [PluginManifest](plugins.md#pluginmanifest).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [manifest](#pluginlifecyclecontext-manifest)
+- [directory](#pluginlifecyclecontext-directory)
+- [dataDirectory](#pluginlifecyclecontext-datadirectory)
+- [learningDirectory](#pluginlifecyclecontext-learningdirectory)
+- [signal](#pluginlifecyclecontext-signal)
+- [dataFormats](#pluginlifecyclecontext-dataformats)
+
+### PluginLifecycleContext manifest
+
+```ts
+readonly manifest: PluginManifest;
+```
+
+### PluginLifecycleContext directory
+
+```ts
+readonly directory: string;
+```
+
+### PluginLifecycleContext dataDirectory
+
+```ts
+readonly dataDirectory: string;
+```
+
+### PluginLifecycleContext learningDirectory
+
+```ts
+readonly learningDirectory: string;
+```
+
+### PluginLifecycleContext signal
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginLifecycleContext dataFormats
+
+```ts
+readonly dataFormats: PluginDataFormats;
+```
 
 ## PluginManifest
 

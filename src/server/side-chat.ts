@@ -22,6 +22,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { beginHostWork, hostWorkRefusal } from "./host-work.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -59,6 +60,16 @@ export interface SideChatService {
 }
 const runKey = (chatId: string, threadId: string) => `${chatId}\u0000${threadId}`;
 const encoder = new TextEncoder();
+
+interface SideChatLivenessGlobal { __lhSideChatActiveRuns?: number }
+function bumpSideChatRuns(delta: number): void {
+	const g = globalThis as typeof globalThis & SideChatLivenessGlobal;
+	g.__lhSideChatActiveRuns = Math.max(0, (g.__lhSideChatActiveRuns ?? 0) + delta);
+}
+export function hasActiveSideChats(): boolean {
+	const g = globalThis as typeof globalThis & SideChatLivenessGlobal;
+	return (g.__lhSideChatActiveRuns ?? 0) > 0;
+}
 
 export function createSideChatService(deps: SideChatDeps): SideChatService {
 	const runs = new Map<string, SideRun>();
@@ -118,6 +129,18 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+		// The run counts as busy only once registered; until then the awaits below
+		// (engine setup) must also keep a storage sync from starting underneath.
+		const endWork = beginHostWork("Side conversation");
+		if (!endWork) return Response.json({ error: hostWorkRefusal() }, { status: 503 });
+		try {
+			return await askAdmitted(chatId, input);
+		} finally {
+			endWork();
+		}
+	}
+
+	async function askAdmitted(chatId: string, input: SideAskInput): Promise<Response> {
 		await deps.beforeAsk?.(chatId);
 		const initial = deps.chatStore.getChat(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -189,6 +212,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			listeners: new Set(), settled: Promise.resolve(),
 		};
 		runs.set(key, run);
+		bumpSideChatRuns(1);
 		const broadcast = (event: SideStreamEvent) => {
 			for (const listener of [...run.listeners]) { try { listener(event); } catch { /* detached view */ } }
 		};
@@ -224,6 +248,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				broadcast({ type: "error", error: "The side answer could not be saved." });
 			} finally {
 				runs.delete(key);
+				bumpSideChatRuns(-1);
 				announce(chatId);
 				emit("record-changed", { chatId });
 				if (settledThread) broadcast({ type: "done", thread: settledThread });

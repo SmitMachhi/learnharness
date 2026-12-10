@@ -132,14 +132,7 @@ export function ServerEventsProvider({ children, connect }: { children: ReactNod
 export function useServerEvent<K extends ServerEventType>(type: K, cb: (payload: ServerEvents[K]) => void): void {
 	const hub = useContext(EventsContext);
 	if (!hub) throw new Error("useServerEvent requires <ServerEventsProvider>");
-	const cbRef = useRef(cb);
-	cbRef.current = cb;
-	useEffect(() => {
-		const off = hub.subscribe(type, (payload) => cbRef.current(payload));
-		return () => {
-			off();
-		};
-	}, [hub, type]);
+	useHubEvent(hub, type, cb);
 }
 
 /** Refetch truth on every (re)connect of the window's channel — the
@@ -147,9 +140,37 @@ export function useServerEvent<K extends ServerEventType>(type: K, cb: (payload:
 export function useServerResync(cb: () => void): void {
 	const hub = useContext(EventsContext);
 	if (!hub) throw new Error("useServerResync requires <ServerEventsProvider>");
+	useHubResync(hub, cb);
+}
+
+/** useServerEvent for components also mounted without the provider, such as
+ *  Settings: there they simply get no live refresh. */
+export function useOptionalServerEvent<K extends ServerEventType>(type: K, cb: (payload: ServerEvents[K]) => void): void {
+	useHubEvent(useContext(EventsContext), type, cb);
+}
+
+/** useServerResync for components also mounted without the provider. */
+export function useOptionalServerResync(cb: () => void): void {
+	useHubResync(useContext(EventsContext), cb);
+}
+
+function useHubEvent<K extends ServerEventType>(hub: ReturnType<typeof createNotifyHub> | null, type: K, cb: (payload: ServerEvents[K]) => void): void {
 	const cbRef = useRef(cb);
 	cbRef.current = cb;
 	useEffect(() => {
+		if (!hub) return;
+		const off = hub.subscribe(type, (payload) => cbRef.current(payload));
+		return () => {
+			off();
+		};
+	}, [hub, type]);
+}
+
+function useHubResync(hub: ReturnType<typeof createNotifyHub> | null, cb: () => void): void {
+	const cbRef = useRef(cb);
+	cbRef.current = cb;
+	useEffect(() => {
+		if (!hub) return;
 		const off = hub.onResync(() => cbRef.current());
 		return () => {
 			off();

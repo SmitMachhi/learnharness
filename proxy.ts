@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiRequestRefusal } from "./src/server/desktop-access.ts";
+import { holdRequestRefusal } from "./src/server/host-hold.ts";
 
 /** Protects API methods, including SSE and spending/settings routes. The one
  * streamed document route enforces the identical all-method request policy
@@ -11,6 +12,13 @@ export function proxy(request: NextRequest) {
 		return NextResponse.json(
 			{ error: refusal },
 			{ status: 403, headers: { "Cache-Control": "no-store" } },
+		);
+	}
+	const holdRefusal = holdRequestRefusal(request);
+	if (holdRefusal) {
+		return NextResponse.json(
+			{ error: holdRefusal },
+			{ status: 503, headers: { "Cache-Control": "no-store" } },
 		);
 	}
 	return NextResponse.next();

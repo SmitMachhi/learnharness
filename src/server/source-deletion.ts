@@ -6,6 +6,7 @@ import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
 import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
+import { beginHostWork, hostWorkRefusal } from "./host-work.ts";
 
 export class SourceDeletionError extends Error {
 	constructor(message: string, public status = 400, public code = "invalid_source_deletion") { super(message); }
@@ -114,6 +115,18 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * unchanged.
  */
 export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
+	// The extraction wind-down can take seconds: count as busy so a storage
+	// sync cannot start and then pull the deleted sessions back.
+	const endWork = beginHostWork("Folder deletion");
+	if (!endWork) throw new SourceDeletionError(hostWorkRefusal(), 503, "write_hold");
+	try {
+		return await deleteAdmittedFolder(folderId, mode, rawScope);
+	} finally {
+		endWork();
+	}
+}
+
+async function deleteAdmittedFolder(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();

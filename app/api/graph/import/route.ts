@@ -20,7 +20,7 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { beginHostWork, convertPdf, extraction, hostWorkRefusal, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -82,6 +82,18 @@ async function readNotesFile(file: File): Promise<NotesFile> {
 }
 
 export async function POST(request: Request) {
+	// Upload, PDF conversion and extraction write sources and ledgers across many
+	// awaits: count as busy so a storage sync cannot start underneath.
+	const endWork = beginHostWork("Notes import");
+	if (!endWork) return Response.json({ results: [] as ImportResult[], error: hostWorkRefusal() }, { status: 503 });
+	try {
+		return await importNotes(request);
+	} finally {
+		endWork();
+	}
+}
+
+async function importNotes(request: Request): Promise<Response> {
 	let form: FormData;
 	try {
 		form = await readBoundedFormData(request, MAX_IMPORT_BODY_BYTES);

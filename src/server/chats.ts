@@ -15,6 +15,7 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { beginHostWork, hostWorkRefusal } from "./host-work.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -43,7 +44,7 @@ const WIND_DOWN_POLL_MS = 50;
 export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
-	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 503; code: "extraction_winding_down" | "write_hold"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
@@ -103,6 +104,18 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 }
 
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
+	// The extraction wind-down below can take seconds: count as busy so a
+	// storage sync cannot start and then pull the deleted session back.
+	const endWork = beginHostWork("Session deletion");
+	if (!endWork) return { ok: false, status: 503, code: "write_hold", error: hostWorkRefusal() };
+	try {
+		return await deleteAdmittedChatSession(chatId, mode);
+	} finally {
+		endWork();
+	}
+}
+
+async function deleteAdmittedChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
 	if (!stores.chatStore.getChat(chatId)) {
 		return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	}

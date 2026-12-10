@@ -193,8 +193,47 @@ export interface PluginBackendContext {
 		 * persistence, replay or acknowledgement of frontend handling is supplied. */
 		emit(topic: string, data?: unknown): void;
 	};
+	/** Generic host lifecycle coordination (write hold, idle trigger, restart,
+	 * schema format versions). Absent only on older hosts predating these hooks. */
+	readonly host?: PluginHostControl;
+}
+/** Current host schema format counters so storage plugins refuse newer formats honestly. */
+export interface PluginDataFormats {
+	readonly chat: number;
+	readonly graph: number;
+	readonly settings: number;
+}
+/** Exclusive cooperative write hold granted only while no native work is running. */
+export interface PluginHostHold {
+	/** Aborted if the user cancels the hold banner or the plugin deactivates. */
+	readonly signal: AbortSignal;
+	/** Idempotent release; safe to call in a finally block. */
+	release(): void;
+}
+/** Generic host lifecycle controls shared by any storage/sync plugin. */
+export interface PluginHostControl {
+	/** Acquire an exclusive hold blocking mutating HTTP writes (503) while idle.
+	 * Returns null when a turn, extraction, compaction, job or another hold is active. */
+	acquireHold(reason: string): PluginHostHold | null;
+	/** Subscribe to settled busy→idle transitions (debounced, never fired by hold release). */
+	onIdle(listener: () => void): () => void;
+	/** Broadcast native SSE data-refresh events (and plugin-data-changed for plugin caches)
+	 * after updating files on disk under a hold so open views and plugins refresh live. */
+	notifyDataChanged(changedPaths?: readonly string[]): void;
+	readonly dataFormats: PluginDataFormats;
+}
+/** Context passed to optional pre-quit (beforeQuit) hooks. */
+export interface PluginLifecycleContext {
+	readonly manifest: PluginManifest;
+	readonly directory: string;
+	readonly dataDirectory: string;
+	readonly learningDirectory: string;
+	readonly signal: AbortSignal;
+	readonly dataFormats: PluginDataFormats;
 }
 export interface PluginBackendModule {
+	/** Optional pre-quit hook run before desktop exit (bounded timeout). */
+	beforeQuit?(context: PluginLifecycleContext): void | Promise<void>;
 	/** Initialize server-scoped registrations/resources; optionally return cleanup.
 	 * Activation failures mark this plugin as errored. Modules remain cached, so
 	 * put activation side effects here rather than at module top level. */

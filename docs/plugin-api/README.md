@@ -94,6 +94,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops) | `plugin-ui` |
 | [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops) | `plugin-ui` |
 | [PluginConfidenceValue](plugin-ui.md#pluginconfidencevalue) | `plugin-ui` |
+| [PluginDataFormats](plugins.md#plugindataformats) | `plugins` |
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
@@ -102,6 +103,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
+| [PluginHostControl](plugins.md#pluginhostcontrol) | `plugins` |
+| [PluginHostHold](plugins.md#pluginhosthold) | `plugins` |
 | [PluginInference](plugins.md#plugininference) | `plugins` |
 | [PluginInferenceOptions](plugins.md#plugininferenceoptions) | `plugins` |
 | [PluginInferenceRequest](plugins.md#plugininferencerequest) | `plugins` |
@@ -110,6 +113,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
+| [PluginLifecycleContext](plugins.md#pluginlifecyclecontext) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
 | [PluginMenuItem](plugin-ui.md#pluginmenuitem) | `plugin-ui` |
@@ -274,4 +278,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **158 public types**, **57 supporting declarations**, **976 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **162 public types**, **57 supporting declarations**, **1001 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

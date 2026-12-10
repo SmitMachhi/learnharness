@@ -70,6 +70,16 @@ export interface ServerEvents {
         topic: string;
         data?: unknown;
     };
+    "hold-changed": {
+        active: boolean;
+        reason?: string;
+    };
+    "plugin-data-changed": {
+        pluginIds?: string[];
+    };
+    "settings-changed": Record<string, never>;
+    "prompts-changed": Record<string, never>;
+    "themes-changed": Record<string, never>;
 }
 ```
 
@@ -98,6 +108,14 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+- ["hold-changed"](#serverevents-hold-changed)
+- ["hold-changed".active](#serverevents-hold-changedactive)
+- ["hold-changed".reason](#serverevents-hold-changedreason)
+- ["plugin-data-changed"](#serverevents-plugin-data-changed)
+- ["plugin-data-changed".pluginIds](#serverevents-plugin-data-changedpluginids)
+- ["settings-changed"](#serverevents-settings-changed)
+- ["prompts-changed"](#serverevents-prompts-changed)
+- ["themes-changed"](#serverevents-themes-changed)
 
 ### ServerEvents "turn-started"
 
@@ -287,6 +305,72 @@ topic: string;
 
 ```ts
 data?: unknown;
+```
+
+### ServerEvents "hold-changed"
+
+Exclusive host write-hold state changed (acquired, released or cancelled).
+
+```ts
+"hold-changed": {
+    active: boolean;
+    reason?: string;
+};
+```
+
+### ServerEvents "hold-changed".active
+
+```ts
+active: boolean;
+```
+
+### ServerEvents "hold-changed".reason
+
+```ts
+reason?: string;
+```
+
+### ServerEvents "plugin-data-changed"
+
+Plugin-owned data files changed on disk (e.g. after a storage sync pull);
+plugins with in-memory caches should reload from disk.
+
+```ts
+"plugin-data-changed": {
+    pluginIds?: string[];
+};
+```
+
+### ServerEvents "plugin-data-changed".pluginIds
+
+```ts
+pluginIds?: string[];
+```
+
+### ServerEvents "settings-changed"
+
+settings.json or graph/render-settings.json changed on disk (a save or a
+storage sync pull). Open views that edit whole objects refetch first,
+so a later save cannot write an older copy back.
+
+```ts
+"settings-changed": Record<string, never>;
+```
+
+### ServerEvents "prompts-changed"
+
+A prompt override was saved, reset or pulled. Prompt editors refetch.
+
+```ts
+"prompts-changed": Record<string, never>;
+```
+
+### ServerEvents "themes-changed"
+
+A custom theme was added, removed or pulled. Theme lists refetch.
+
+```ts
+"themes-changed": Record<string, never>;
 ```
 
 ## ServerEventType

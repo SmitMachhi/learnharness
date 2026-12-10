@@ -11,6 +11,7 @@ import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { discoverModels, mergeManualModels, syncCustomProvider } from "./custom-provider.ts";
 import { parseCustomModelOverridesBody } from "./settings-body.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
+import { beginHostWork, hostWorkRefusal } from "./host-work.ts";
 
 const revisionKey = Symbol.for("learnharness.custom-provider-revision");
 const globals = globalThis as typeof globalThis & { [revisionKey]?: Buffer };
@@ -82,6 +83,19 @@ function commit(cp: CustomProviderSettings | undefined, binding?: CustomAuthBind
 }
 
 export async function customProviderMutation(request: Request): Promise<Response> {
+	// Model discovery awaits the network for up to 15 s before settings and the
+	// credential are written together: count as busy so a storage sync pull
+	// cannot land in between and leave the two files disagreeing.
+	const endWork = beginHostWork("Custom provider setup");
+	if (!endWork) return failure(hostWorkRefusal(), 503);
+	try {
+		return await admittedCustomProviderMutation(request);
+	} finally {
+		endWork();
+	}
+}
+
+async function admittedCustomProviderMutation(request: Request): Promise<Response> {
 	if (!authorized(request)) return failure("Custom configuration requires a trusted same-origin request.", 403);
 	if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return failure("JSON content-type is required.", 415);
 	try {
