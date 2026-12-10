@@ -1,0 +1,170 @@
+.lh-sync-settings {
+	display: flex;
+	flex-direction: column;
+	gap: 0.9rem;
+	max-width: 40rem;
+}
+
+.lh-sync-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.65rem;
+	padding: 1rem;
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	background: var(--card, var(--background));
+}
+
+.lh-sync-footer {
+	background: transparent;
+}
+
+.lh-sync-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.lh-sync-h3,
+.lh-sync-h4 {
+	margin: 0;
+	font-weight: 600;
+}
+
+.lh-sync-h3 { font-size: 1rem; }
+.lh-sync-h4 { font-size: 0.9rem; }
+
+.lh-sync-muted {
+	margin: 0;
+	font-size: 0.85rem;
+	color: var(--muted-foreground);
+	line-height: 1.45;
+}
+
+.lh-sync-scope-note {
+	margin: 0;
+	padding: 0.6rem 0.75rem;
+	border-radius: 0.375rem;
+	background: var(--muted, rgba(128, 128, 128, 0.08));
+	font-size: 0.82rem;
+	color: var(--muted-foreground);
+	line-height: 1.5;
+	white-space: pre-line;
+}
+
+.lh-sync-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.6rem;
+	padding: 0.65rem 0.75rem;
+	border-radius: 0.375rem;
+	border: 1px solid rgba(217, 119, 6, 0.35);
+	background: rgba(217, 119, 6, 0.08);
+}
+
+.lh-sync-ok {
+	margin: 0;
+	font-size: 0.85rem;
+	color: var(--foreground);
+}
+
+.lh-sync-warn {
+	margin: 0;
+	font-size: 0.85rem;
+	color: #d97706;
+	line-height: 1.45;
+}
+
+.lh-sync-err {
+	margin: 0;
+	font-size: 0.85rem;
+	color: var(--destructive, #dc2626);
+	line-height: 1.45;
+}
+
+.lh-sync-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.lh-sync-rows {
+	margin-top: 0.25rem;
+}
+
+.lh-sync-input {
+	width: 100%;
+	padding: 0.45rem 0.65rem;
+	border: 1px solid var(--border);
+	border-radius: 0.375rem;
+	background: var(--background);
+	color: var(--foreground);
+	font-size: 0.85rem;
+}
+
+.lh-sync-code {
+	font-family: var(--font-mono, monospace);
+	font-size: 1.35rem;
+	font-weight: 700;
+	letter-spacing: 0.14em;
+	padding: 0.6rem 0.75rem;
+	border-radius: 0.375rem;
+	border: 1px dashed var(--border);
+	text-align: center;
+}
+
+.lh-sync-link {
+	font-size: 0.85rem;
+	text-decoration: underline;
+	color: var(--foreground);
+}
+
+.lh-sync-inline-link {
+	background: none;
+	border: 0;
+	padding: 0;
+	font: inherit;
+	font-size: 0.82rem;
+	color: var(--foreground);
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.lh-sync-details {
+	margin-top: 0.25rem;
+}
+
+.lh-sync-summary {
+	font-size: 0.83rem;
+	color: var(--muted-foreground);
+	cursor: pointer;
+	user-select: none;
+}
+
+.lh-sync-details-body {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	margin-top: 0.65rem;
+}
+
+.lh-sync-dialog {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	max-width: 30rem;
+}
+
+.lh-sync-list {
+	margin: 0;
+	padding-left: 1.25rem;
+	font-size: 0.85rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	line-height: 1.45;
+}

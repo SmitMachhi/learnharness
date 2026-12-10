@@ -1,0 +1,11 @@
+{
+	"apiVersion": 1,
+	"id": "github-sync",
+	"name": "GitHub Sync",
+	"version": "0.1.0",
+	"minAppVersion": "0.7.0",
+	"description": "Keep your chats, knowledge graph, and flashcards in sync across devices using your own private GitHub repository.",
+	"main": "main.js",
+	"backend": "backend.cjs",
+	"styles": "styles.css"
+}
