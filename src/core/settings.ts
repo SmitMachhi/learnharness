@@ -567,6 +567,21 @@ export interface UserSettings {
 	[key: string]: unknown;
 }
 
+/** Canonical classification of machine-local settings keys (never portable across devices).
+ *  Keep every top-level UserSettings key classified in tests so new sections cannot drift. */
+export const MACHINE_LOCAL_SETTING_KEYS = [
+	"models",
+	"customProvider",
+	"dictation",
+	"claudeCode",
+] as const;
+
+export const MACHINE_LOCAL_AGENT_SETTING_KEYS = [
+	"models",
+	"search",
+	"fileAccess",
+] as const;
+
 /** Factory defaults for everything core can pin (owner decisions
  *  2026-09-19). NO factory models exist anywhere (owner, 2026-09-22 — BYOK
  *  all the way down): the chat section and every slot stay empty until the
