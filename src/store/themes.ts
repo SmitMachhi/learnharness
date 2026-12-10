@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { THEMES_DIR } from "../../config.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { emit } from "../core/events.ts";
 import type { ThemeStore } from "../core/ports.ts";
 import { isBuiltinThemeId, isThemeId, sanitizeThemeFile, type Theme, type ThemeFile } from "../core/themes.ts";
 
@@ -50,11 +51,13 @@ export const themeStore: ThemeStore = {
 		fs.mkdirSync(THEMES_DIR, { recursive: true });
 		const file: ThemeFile = { name: theme.name, mode: theme.mode, colors: theme.colors };
 		writeFileAtomicSync(fileFor(id), `${JSON.stringify(file, null, "\t")}\n`);
+		emit("themes-changed", {});
 	},
 
 	deleteTheme(id: string): void {
 		if (!isThemeId(id) || isBuiltinThemeId(id)) return;
 		fs.rmSync(fileFor(id), { force: true });
 		removeLeftoverTemps(fileFor(id));
+		emit("themes-changed", {});
 	},
 };

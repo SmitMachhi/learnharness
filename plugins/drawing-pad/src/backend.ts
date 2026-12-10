@@ -15,9 +15,26 @@ export function activate(ctx: PluginBackendContext): () => void {
     settings = { ...DEFAULT_SETTINGS };
   }
   let disposed = false;
+  // Set when a settings file replaced on disk (a storage sync pull) cannot be read.
+  // Writes stop until it can, so this older copy never overwrites the pulled file.
+  let unreadable = false;
   const assertActive = () => {
     if (disposed || ctx.signal.aborted) throw new Error("Drawing Pad is disabled.");
+    if (unreadable) throw new Error("Drawing Pad settings changed on disk and could not be read. Restart LearnHarness.");
   };
+  const offDataChanged = ctx.events.on(event => {
+    if (disposed || ctx.signal.aborted || event.type !== "plugin-data-changed") return;
+    if (event.pluginIds && !event.pluginIds.includes("drawing-pad")) return;
+    try {
+      settings = parseSettings(JSON.parse(fs.readFileSync(file, "utf8")));
+      unreadable = false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { unreadable = true; return; }
+      settings = { ...DEFAULT_SETTINGS };
+      unreadable = false;
+    }
+    ctx.events.emit("settings-changed", { ...settings });
+  });
   const get = ctx.handle("get-settings", () => { assertActive(); return { ...settings }; });
   const poses = ctx.handle("get-session-poses", input => {
     assertActive();
@@ -48,6 +65,7 @@ export function activate(ctx: PluginBackendContext): () => void {
   return () => {
     if (disposed) return;
     disposed = true;
+    offDataChanged();
     get(); set(); scale(); poses();
   };
 }

@@ -12,13 +12,18 @@ function fixture() {
   const directory = path.join(root, "data"), controller = new AbortController();
   const handlers = new Map<string, (input: unknown) => unknown>();
   const events: unknown[] = [], records = new Map<string, unknown>();
+  const appListeners = new Set<(event: unknown) => void>();
   const ctx = { dataDirectory: directory, signal: controller.signal,
     handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => { handlers.delete(name); }; },
-    events: { emit(topic: string, data: unknown) { events.push({ topic, data }); } },
+    events: {
+      emit(topic: string, data: unknown) { events.push({ topic, data }); },
+      on(listener: (event: unknown) => void) { appListeners.add(listener); return () => { appListeners.delete(listener); }; },
+    },
     learning: { getSession(id: string) { return records.get(id) ?? null; } },
   } as unknown as PluginBackendContext;
   let off: (() => void) | undefined;
-  return { directory, events, records, controller, handlers,
+  return { directory, events, records, controller, handlers, appListeners,
+    appEvent(event: unknown) { for (const listener of [...appListeners]) listener(event); },
     start() { off = activate(ctx); },
     call(name: string, input?: unknown) { return handlers.get(name)!(input); },
     stop() { off?.(); },
@@ -181,5 +186,26 @@ it("cleanup is idempotent and captured operations refuse after disable", () => {
   const f = fixture(); try {
     f.start(); const operation = f.handlers.get("get-settings")!; f.stop(); f.stop();
     assert.equal(f.handlers.size, 0); assert.throws(() => operation(undefined), /disabled/);
+  } finally { f.close(); }
+});
+it("reloads settings pulled onto disk so a later change keeps them", () => {
+  const f = fixture(); try {
+    f.start(); f.call("set-ink-color", { darkInkColor: "#111111" });
+    const file = path.join(f.directory, "settings.json");
+    // Another device changed the image scale; a storage sync pull replaced the file.
+    fs.writeFileSync(file, JSON.stringify({ revision: 5, darkInkColor: "#111111", lightInkColor: "#000000", imageScale: 80 }));
+    f.appEvent({ type: "plugin-data-changed", pluginIds: ["flashcards"] });
+    assert.equal((f.call("get-settings") as { imageScale: number }).imageScale, 50, "other plugins' pulls are ignored");
+    f.appEvent({ type: "plugin-data-changed", pluginIds: ["drawing-pad"] });
+    assert.equal((f.call("get-settings") as { imageScale: number }).imageScale, 80);
+    const result = f.call("set-ink-color", { lightInkColor: "#222222" }) as { imageScale: number; revision: number };
+    assert.equal(result.imageScale, 80); assert.equal(result.revision, 6);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).imageScale, 80);
+    // A pulled file this build cannot read is never overwritten by the older copy.
+    fs.writeFileSync(file, JSON.stringify({ revision: 9, future: true }));
+    f.appEvent({ type: "plugin-data-changed" });
+    assert.throws(() => f.call("set-ink-color", { lightInkColor: "#333333" }), /could not be read/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { revision: 9, future: true });
+    f.stop(); assert.equal(f.appListeners.size, 0);
   } finally { f.close(); }
 });

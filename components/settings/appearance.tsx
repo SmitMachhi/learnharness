@@ -45,6 +45,7 @@ import {
 	type ThemeColors,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
+import { useOptionalServerEvent } from "@/components/server-events";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -254,6 +255,8 @@ export function AppearanceProvider({
 	useEffect(() => {
 		void refreshThemes();
 	}, [refreshThemes]);
+	// Another window or a storage sync pull added or removed a custom theme.
+	useOptionalServerEvent("themes-changed", () => void refreshThemes());
 
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout

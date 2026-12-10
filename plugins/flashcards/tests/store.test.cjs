@@ -94,3 +94,19 @@ test('malformed and unsupported stores fail closed without overwriting original 
     assert.deepEqual(fs.readdirSync(dir), ['flashcards.json']);
   }
 });
+
+test('a pulled file that cannot be reloaded is never overwritten by the older in-memory copy', t => {
+  const dir = directory(t), file = path.join(dir, 'flashcards.json');
+  const store = openStore(dir);
+  store.change(s => s.decks.push({ id: 'old', name: 'Old', propositionIds: [], newLimit: 20 }));
+  const pulled = JSON.stringify({ version: 2, revision: 40, decks: [] });
+  fs.writeFileSync(file, pulled);
+  assert.throws(() => store.reload(), /Unsupported or invalid/);
+  assert.throws(() => store.change(s => { s.decks[0].name = 'Stale'; }), /could not be read/);
+  assert.equal(fs.readFileSync(file, 'utf8'), pulled);
+  // Once the file is readable again, writes resume from it.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, revision: 41, settings: store.get().settings, decks: [], propositions: {}, reviews: [], batches: [] }));
+  store.reload();
+  store.change(s => s.decks.push({ id: 'new', name: 'New', propositionIds: [], newLimit: 20 }));
+  assert.deepEqual(openStore(dir).get().decks.map(d => d.id), ['new']);
+});

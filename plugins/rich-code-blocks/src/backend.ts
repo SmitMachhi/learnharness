@@ -19,8 +19,28 @@ export function activate(ctx: PluginBackendContext): () => void {
       instructionDisposers.push(ctx.registerInstructions({ agents: ["prober", "teacher", "practice"], text: INSTRUCTIONS[family] }));
     }
   };
-  const assertActive = () => { if (ctx.signal.aborted) throw new Error("Rich code blocks is disabled."); };
+  // Set when a settings file replaced on disk (a storage sync pull) cannot be read.
+  // Writes stop until it can, so this older copy never overwrites the pulled file.
+  let unreadable = false;
+  const assertActive = () => {
+    if (ctx.signal.aborted) throw new Error("Rich code blocks is disabled.");
+    if (unreadable) throw new Error("Rich code blocks settings changed on disk and could not be read. Restart LearnHarness.");
+  };
   updateInstructions();
+  const offDataChanged = ctx.events.on(event => {
+    if (ctx.signal.aborted || event.type !== "plugin-data-changed") return;
+    if (event.pluginIds && !event.pluginIds.includes("rich-code-blocks")) return;
+    try {
+      settings = parseSettings(JSON.parse(fs.readFileSync(file, "utf8")));
+      unreadable = false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { unreadable = true; return; }
+      settings = { ...DEFAULT_SETTINGS };
+      unreadable = false;
+    }
+    updateInstructions();
+    ctx.events.emit("settings-changed", { ...settings });
+  });
   const unregisterGet = ctx.handle("get-settings", () => { assertActive(); return { ...settings }; });
   const nextRevision = () => {
     if (settings.revision === Number.MAX_SAFE_INTEGER) throw new Error("Settings revision limit reached.");
@@ -48,6 +68,7 @@ export function activate(ctx: PluginBackendContext): () => void {
   return () => {
     if (disposed) return;
     disposed = true;
+    offDataChanged();
     unregisterGet(); unregisterSave();
     instructionDisposers.splice(0).forEach(dispose => dispose());
   };

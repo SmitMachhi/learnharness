@@ -52,6 +52,7 @@ import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
+import { useOptionalServerEvent, useOptionalServerResync } from "@/components/server-events";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
@@ -278,15 +279,24 @@ export function SettingsDialogBody({
 		return () => { authority.listeners.delete(apply); };
 	}, [writeOrder]);
 
-	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
-	// A GET started before a newer acknowledged save cannot roll it back.
+	// Fetch on mount, and again whenever settings change on disk (another
+	// window's save or a storage sync pull): every section save PUTs the whole
+	// section, so an older copy here would write pulled values back.
+	// 200 {settings: null} is FIRST BOOT.
+	// A GET started before a newer save (sent or acknowledged) cannot roll it back.
+	const [reloadTick, setReloadTick] = useState(0);
+	useOptionalServerEvent("settings-changed", () => setReloadTick((n) => n + 1));
+	useOptionalServerResync(() => setReloadTick((n) => n + 1));
 	useEffect(() => {
 		const authority = writeOrder.current;
 		const acknowledgedAtRead = authority.acknowledged;
+		const issuedAtRead = authority.issued;
 		let alive = true;
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
 			if (!alive) return;
-			const unchanged = authority.acknowledged === acknowledgedAtRead;
+			const unchanged = authority.acknowledged === acknowledgedAtRead && authority.issued === issuedAtRead;
+			// On a refetch, keep what is shown when the read failed or a newer save's reply carries the record.
+			if (reloadTick > 0 && (!unchanged || !loaded)) return;
 			if (unchanged && loaded) {
 				authority.record = loaded;
 				authority.fileAccessError = fileAccessError;
@@ -303,7 +313,7 @@ export function SettingsDialogBody({
 			)
 			.catch(() => applyLoaded(null));
 		return () => { alive = false; };
-	}, [writeOrder]);
+	}, [writeOrder, reloadTick]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a

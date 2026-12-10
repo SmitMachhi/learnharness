@@ -52,29 +52,43 @@ const defaults = () => ({ retention: 0.9, learningSteps: [1, 10], relearningStep
 function openStore(directory) {
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, 'flashcards.json');
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw new Error(`Could not read Flashcards data: ${error.message}`);
-    state = { version: 1, revision: 0, settings: defaults(), decks: [], propositions: {}, reviews: [], batches: [] };
+  function loadFromDisk() {
+    let loaded;
+    try { loaded = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw new Error(`Could not read Flashcards data: ${error.message}`);
+      loaded = { version: 1, revision: 0, settings: defaults(), decks: [], propositions: {}, reviews: [], batches: [] };
+    }
+    if (loaded.version !== 1 || !Number.isSafeInteger(loaded.revision) || !Array.isArray(loaded.decks) || !Array.isArray(loaded.reviews) || !Array.isArray(loaded.batches) || !loaded.propositions || !loaded.settings) throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
+    const migrated = structuredClone(loaded);
+    if (migrate(migrated)) {
+      migrated.revision++;
+      atomicWrite(file, JSON.stringify(migrated));
+      return migrated;
+    }
+    return loaded;
   }
-  if (state.version !== 1 || !Number.isSafeInteger(state.revision) || !Array.isArray(state.decks) || !Array.isArray(state.reviews) || !Array.isArray(state.batches) || !state.propositions || !state.settings) throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
-  const migrated = structuredClone(state);
-  if (migrate(migrated)) {
-    migrated.revision++;
-    atomicWrite(file, JSON.stringify(migrated));
-    state = migrated;
-  }
+  let state = loadFromDisk();
   const sourceFile = id => {
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid file source ID.');
     return path.join(directory, 'sources', `${id}.md`);
   };
+  // Set when a file replaced on disk (a storage sync pull) cannot be read. Writes stop
+  // until a reload succeeds, so the older in-memory copy never overwrites the pulled file.
+  let reloadFailed = false;
   return {
     get: () => state,
+    reload() {
+      try { state = loadFromDisk(); }
+      catch (error) { reloadFailed = true; throw error; }
+      reloadFailed = false;
+      return state;
+    },
     writeSource(id, markdown) { const file = sourceFile(id); fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); atomicWrite(file, markdown); },
     readSource(id) { return fs.readFileSync(sourceFile(id), 'utf8'); },
     removeSource(id) { try { fs.unlinkSync(sourceFile(id)); } catch (error) { if (error.code !== 'ENOENT') throw error; } },
     change(update) {
+      if (reloadFailed) throw new Error('Flashcards data changed on disk and could not be read. Restart LearnHarness. No data was changed.');
       const next = structuredClone(state);
       const result = update(next);
       next.revision++;

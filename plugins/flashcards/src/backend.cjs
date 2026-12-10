@@ -102,6 +102,16 @@ function activate(ctx) {
   let disposed = false, sourceCleanupError = null;
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Flashcards is disabled.'); };
   const notify = (topic = 'changed') => { if (!disposed && !ctx.signal.aborted) ctx.events.emit(topic); };
+  const offExternalData = ctx.events?.on?.((event) => {
+    if (disposed || ctx.signal.aborted || event?.type !== 'plugin-data-changed') return;
+    if (Array.isArray(event.pluginIds) && !event.pluginIds.includes('flashcards')) return;
+    try {
+      store.reload();
+      tickets.clear();
+      preflights.clear();
+      notify('changed');
+    } catch { /* keep previous in-memory view if reload failed */ }
+  });
   function change(update, topic) { alive(); const result = store.change(update); notify(topic); return result; }
   // Commit metadata removal first; a durable queue makes file cleanup retryable
   // after unlink/save failures without resurrecting decks or source records.
@@ -564,7 +574,7 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
-  const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
+  const cleanup = () => { disposed = true; offExternalData?.(); for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }
 module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings };

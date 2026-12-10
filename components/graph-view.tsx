@@ -1036,39 +1036,76 @@ export function GraphView({
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
 	const savePending = useRef(false);
+	// The copy last read from or confirmed by the server, in one stable form.
+	// Local settings equal to it have nothing unsaved.
+	const lastSynced = useRef<string | null>(null);
+	// A save refused while a storage sync held writes (503): resend when it lifts.
+	const saveAfterHold = useRef(false);
+	const settingsKey = (s: unknown) => JSON.stringify(sanitizeRenderSettings(s));
 	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
 		userTouched.current = true;
 		setSettings(update);
 	};
 	const saveToServer = (s: RenderSettings) => {
+		const key = settingsKey(s);
 		fetch("/api/graph/render-settings", {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(s),
-		}).catch((err) => console.error("[graph] settings save failed:", err));
+		})
+			.then((res) => {
+				if (res.ok) {
+					lastSynced.current = key;
+					return;
+				}
+				if (res.status === 503) {
+					saveAfterHold.current = true;
+					return;
+				}
+				console.error(`[graph] settings save failed: HTTP ${res.status}`);
+			})
+			.catch((err) => console.error("[graph] settings save failed:", err));
 	};
-	useEffect(() => {
+	const loadFromServer = (initial: boolean) =>
 		fetch("/api/graph/render-settings")
 			.then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
 			.then((raw) => {
+				if (raw === null) return;
+				const next = sanitizeRenderSettings(raw);
 				// Apply only if the user hasn't already moved a slider —
 				// if they outran the network, their change wins.
-				if (raw !== null && !userTouched.current) setSettings(sanitizeRenderSettings(raw));
+				if (initial ? userTouched.current : (saveAfterHold.current || savePending.current || settingsKey(settingsRef.current) !== lastSynced.current)) return;
+				lastSynced.current = settingsKey(next);
+				setSettings(next);
 			})
 			.catch(() => {
 				// server unreachable → in-memory defaults keep working
-			})
-			.finally(() => {
-				serverLoaded.current = true;
-				// A change made during the fetch was held back — send now.
-				if (savePending.current) {
-					savePending.current = false;
-					saveToServer(settingsRef.current);
-				}
 			});
+	useEffect(() => {
+		void loadFromServer(true).finally(() => {
+			serverLoaded.current = true;
+			// A change made during the fetch was held back — send now.
+			if (savePending.current) {
+				savePending.current = false;
+				saveToServer(settingsRef.current);
+			}
+		});
 	}, []);
+	// Another window or a storage sync pull changed the file: adopt it, so the
+	// next slider move cannot write this older copy back over it.
+	useServerEvent("settings-changed", () => {
+		if (serverLoaded.current) void loadFromServer(false);
+	});
+	const resendAfterHold = () => {
+		if (!saveAfterHold.current) return;
+		saveAfterHold.current = false;
+		saveToServer(settingsRef.current);
+	};
+	useServerEvent("hold-changed", (payload) => { if (!payload.active) resendAfterHold(); });
+	useServerResync(resendAfterHold);
 	useEffect(() => {
 		if (!userTouched.current) return; // mount-run / server-apply: no save
+		if (settingsKey(settings) === lastSynced.current) return; // nothing unsaved
 		if (!serverLoaded.current) {
 			savePending.current = true; // hold until the GET settles
 			return;
@@ -1206,7 +1243,13 @@ export function GraphView({
 			readPipelineStatus();
 		}, 250);
 	});
-	useServerResync(() => readPipelineStatus());
+	useServerEvent("sources-changed", () => {
+		setRefreshTick((t) => t + 1);
+	});
+	useServerResync(() => {
+		readPipelineStatus();
+		setRefreshTick((t) => t + 1);
+	});
 	useEffect(() => {
 		readPipelineStatus();
 		return () => {

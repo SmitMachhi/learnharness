@@ -53,6 +53,7 @@ import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
+import { useOptionalServerEvent } from "@/components/server-events";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
 import { MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
@@ -458,6 +459,9 @@ export function AgentSection({
 		// one reader.
 		if (section === "agent" && !switchingPrompt.current) void readPrompts();
 	});
+	// Another window or a storage sync pull changed prompt files or switches.
+	useOptionalServerEvent("prompts-changed", () => void readPrompts(true));
+	useOptionalServerEvent("settings-changed", () => { if (!switchingPrompt.current) void readPrompts(true); });
 
 	useEffect(() => {
 		void readPrompts();

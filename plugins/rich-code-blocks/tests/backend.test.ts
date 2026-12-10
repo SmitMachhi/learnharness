@@ -16,9 +16,17 @@ function fixture(directory: string) {
     dataDirectory: directory, signal: controller.signal,
     handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => { handlers.delete(name); }; },
     registerInstructions(value: { agents: string[]; text: string }) { instructions.add(value); return () => { instructions.delete(value); }; },
-    events: { emit(topic: string, data: unknown) { events.push({ topic, data }); } },
+    events: {
+      emit(topic: string, data: unknown) { events.push({ topic, data }); },
+      on(listener: (event: unknown) => void) { appListeners.add(listener); return () => { appListeners.delete(listener); }; },
+    },
   } as unknown as PluginBackendContext;
-  return { controller, handlers, instructions, events, activate: () => activate(ctx), call: (name: string, input?: unknown) => handlers.get(name)!(input) };
+  const appListeners = new Set<(event: unknown) => void>();
+  return {
+    controller, handlers, instructions, events, appListeners,
+    appEvent(event: unknown) { for (const listener of [...appListeners]) listener(event); },
+    activate: () => activate(ctx), call: (name: string, input?: unknown) => handlers.get(name)!(input),
+  };
 }
 
 test("all-off startup is nonwriting; only accepted toggles contribute exact prober/teacher/practice prompts and survive restart", () => {
@@ -103,5 +111,28 @@ test("malformed/newer settings are refused without overwriting; failed atomic sa
     assert.equal(host.instructions.size, 0); assert.equal(host.events.length, 0);
     assert.deepEqual(fs.readdirSync(directory), ["settings.json"]);
     dispose();
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("reloads settings pulled onto disk so a later toggle keeps them, and never overwrites an unreadable pull", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rich-code-pull-"));
+  try {
+    const host = fixture(directory);
+    const dispose = host.activate();
+    host.call("set-family", { family: "chemicalStructures", enabled: true });
+    const file = path.join(directory, "settings.json");
+    // Another device turned on music notation; a storage sync pull replaced the file.
+    fs.writeFileSync(file, JSON.stringify({ ...DEFAULT_SETTINGS, revision: 4, chemicalStructures: true, musicalNotation: true }));
+    host.appEvent({ type: "plugin-data-changed", pluginIds: ["rich-code-blocks"] });
+    assert.equal(host.instructions.size, 2, "pulled families contribute prompts at once");
+    const result = parseSettings(host.call("set-family", { family: "technicalDiagrams", enabled: true }));
+    assert.equal(result.musicalNotation, true);
+    assert.equal(result.revision, 5);
+    fs.writeFileSync(file, JSON.stringify({ version: 2, revision: 9 }));
+    host.appEvent({ type: "plugin-data-changed" });
+    assert.throws(() => host.call("set-family", { family: "technicalDiagrams", enabled: false }), /could not be read/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { version: 2, revision: 9 });
+    dispose();
+    assert.equal(host.appListeners.size, 0);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
